@@ -278,9 +278,7 @@ internal class PackFileStore(
         if (file.canonicalPath == to.canonicalPath) return@withContext
         to.parentFile?.mkdirs()
         val token = UUID.randomUUID().toString().replace("-", "").take(12)
-        val rawStagingName = ".${to.name}.$token.piko-export"
-        val stagingName = if (rawStagingName.toByteArray(Charsets.UTF_8).size <= 240) rawStagingName
-            else ".${fileCacheName(to.name).take(24)}.$token.piko-export"
+        val stagingName = exportStagingName(to, token)
         val staging = File(to.parentFile, stagingName)
         var moved = false
         try {

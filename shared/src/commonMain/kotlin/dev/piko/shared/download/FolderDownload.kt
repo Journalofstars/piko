@@ -1,6 +1,7 @@
 package dev.piko.shared.download
 
 import dev.piko.data.repository.FileNameSanitizer
+import dev.piko.data.repository.FileNameLimits
 import dev.piko.download.DownloadBatch
 import dev.piko.shared.data.PikoDriveRepository
 import dev.piko.shared.data.PikoFileSortOrder
@@ -66,6 +67,9 @@ internal suspend fun planFolderDownload(
     folder: FileStat,
     source: DownloadFolderSource,
     rootName: String = FileNameSanitizer.sanitizeFolderName(folder.name),
+    limits: FileNameLimits = FileNameLimits.Default,
+    /** 相对下载根目录的最大总码元数（已扣除下载根目录和后续后缀预留）；null 表示不限制整路径。 */
+    relativePathBudget: Int? = null,
     onProgress: (files: Int, bytes: Long) -> Unit,
 ): List<PlannedFile> {
     require(!dev.piko.shared.data.LocalLocation.isLocal(folder.id)) { "Local folder cannot be downloaded from cloud" }
@@ -83,10 +87,17 @@ internal suspend fun planFolderDownload(
                 for (entry in entries.sortedBy { it.isFolder }) {
                     if (entry.trashed || dev.piko.shared.data.LocalLocation.isLocal(entry.id)) continue
                     if (entry.isFolder) {
-                        val name = unique(FileNameSanitizer.sanitizeFolderName(entry.name), taken, keepExtension = false)
+                        val folderMaxChars = relativePathBudget?.let { it - path.length - 2 - MIN_CHILD_PATH_CHARS }
+                        val name = unique(
+                            FileNameSanitizer.sanitizeFolderName(entry.name, limits, folderMaxChars),
+                            taken,
+                            keepExtension = false,
+                        )
                         if (visited.add(entry.id)) next += entry.id to "$path/$name"
                     } else if (!entry.isUploading) {
-                        planned += PlannedFile(entry, "$path/${unique(localFileNameOf(entry), taken, keepExtension = true)}")
+                        val fileMaxChars = relativePathBudget?.let { it - path.length - 1 }
+                        val fileName = localFileNameOf(entry, limits, fileMaxChars)
+                        planned += PlannedFile(entry, "$path/${unique(fileName, taken, keepExtension = true)}")
                         bytes += entry.sizeBytes
                     }
                 }
@@ -118,3 +129,6 @@ private fun unique(name: String, taken: MutableSet<String>, keepExtension: Boole
 }
 
 private const val LIST_CONCURRENCY = 4
+
+/** 给文件夹里的子项至少留出的相对路径长度（含文件扩展名），避免上级文件夹把整路径预算吃光。 */
+internal const val MIN_CHILD_PATH_CHARS = 32

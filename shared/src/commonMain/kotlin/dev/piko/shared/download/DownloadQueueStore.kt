@@ -4,6 +4,7 @@
 package dev.piko.shared.download
 
 import dev.piko.data.auth.PikoUserPreferences
+import dev.piko.data.repository.FileNameLimits
 import dev.piko.data.repository.FileNameSanitizer
 import dev.piko.data.repository.isPlayableVideo
 import dev.piko.download.DownloadBatch
@@ -60,6 +61,7 @@ internal class DownloadQueueStore(
     private val scope: CoroutineScope,
     private val fileCachePool: PikoFileCachePool,
     private val cacheStore: PikoCacheStore?,
+    private val fileNameLimits: FileNameLimits = FileNameLimits.Default,
 ) {
     private val _tasks = MutableStateFlow<Map<String, DownloadTask>>(emptyMap())
     val tasks: StateFlow<Map<String, DownloadTask>> = _tasks.asStateFlow()
@@ -131,6 +133,11 @@ internal class DownloadQueueStore(
 
     fun storageFor(batch: DownloadBatch): PikoDownloadStorage =
         storageFor(batch.targetDirectory)
+
+    private fun relativePathBudget(taskStorage: PikoDownloadStorage): Int? {
+        val base = taskStorage.directoryPath() ?: return null
+        return fileNameLimits.relativePathChars(base)
+    }
 
     /**
      * 解析任务目标目录的规范化比较键，使「未指定目标目录（使用默认位置）」与「在选择器中显式确认当前默认目录」
@@ -353,7 +360,7 @@ internal class DownloadQueueStore(
                 }
             }
         if (fromTasks != null) return@withContext fromTasks
-        val defaultName = localFileNameOf(file)
+        val defaultName = localFileNameOf(file, fileNameLimits, relativePathBudget(storage))
         if (!storage.exists(defaultName) || storage.existingLength(defaultName) != file.sizeBytes) return@withContext null
         storage.pathFor(defaultName).takeUnless { it.startsWith("content:") }
     }
@@ -445,6 +452,7 @@ internal class DownloadQueueStore(
         val normalizedDir = normalizeTargetDirectory(targetDirectory)
         val targetDirKey = directoryKey(normalizedDir)
         val taskStorage = storageFor(normalizedDir)
+        val relativeBudget = relativePathBudget(taskStorage)
         scope.launch(Dispatchers.IO) {
             restoreCompleted.await()
             enqueueLock.withLock {
@@ -475,9 +483,9 @@ internal class DownloadQueueStore(
                             },
                         )
                     } else if (chosen?.name != null) {
-                        transcodeTask(file, chosen, account, now, taken, normalizedDir, targetDirKey, taskStorage)
+                        transcodeTask(file, chosen, account, now, taken, normalizedDir, targetDirKey, taskStorage, relativeBudget)
                     } else {
-                        val wanted = localFileNameOf(file)
+                        val wanted = localFileNameOf(file, fileNameLimits, relativeBudget)
                         val matches = wanted.lowercase() !in taken &&
                             file.sizeBytes > 0L &&
                             taskStorage.exists(wanted) &&
@@ -536,9 +544,10 @@ internal class DownloadQueueStore(
         targetDirectory: String?,
         targetDirKey: String,
         taskStorage: PikoDownloadStorage,
+        relativeBudget: Int?,
     ): DownloadTask {
         val label = quality.name ?: error("Original quality is not a transcode variant")
-        val wanted = transcodeFileName(localFileNameOf(file), label)
+        val wanted = transcodeFileName(localFileNameOf(file, fileNameLimits, relativeBudget), label, fileNameLimits, relativeBudget)
         val size = quality.sizeBytes ?: 0L
         val complete = wanted.lowercase() !in taken && size > 0L && taskStorage.exists(wanted) && taskStorage.existingLength(wanted) == size
         var name = if (complete) wanted.also { taken.add(it.lowercase()) } else uniqueDownloadName(wanted, taken)
@@ -577,6 +586,9 @@ internal class DownloadQueueStore(
     ): Int {
         val normalizedDir = normalizeTargetDirectory(targetDirectory)
         val targetDirKey = directoryKey(normalizedDir)
+        val taskStorage = storageFor(normalizedDir)
+        val relativeBudget = relativePathBudget(taskStorage)
+        val rootMaxChars = relativeBudget?.let { it - 1 - MIN_CHILD_PATH_CHARS }
         val eligible = folders.filter { it.isFolder && !isPikoFolder(it) }.distinctBy { it.id }
         val accepted = eligible.filter { folder ->
             _listings.value.values.none {
@@ -605,7 +617,11 @@ internal class DownloadQueueStore(
             }?.batch
             val batch = previous ?: DownloadBatch(
                 id = "${folder.id}@$now",
-                folderName = uniqueDownloadName(FileNameSanitizer.sanitizeFolderName(folder.name), taken, false),
+                folderName = uniqueDownloadName(
+                    FileNameSanitizer.sanitizeFolderName(folder.name, fileNameLimits, rootMaxChars),
+                    taken,
+                    false,
+                ),
                 sourceFolderId = folder.id,
                 targetDirectory = normalizedDir,
             )
@@ -665,11 +681,13 @@ internal class DownloadQueueStore(
             restoreCompleted.await()
             if (_listings.value[batchId]?.account != currentAccount()) return@launch
             val source = work.source ?: defaultFolderSource ?: return@launch
+            val batchStorage = storageFor(listing.batch)
+            val relativeBudget = relativePathBudget(batchStorage)
             val planned = try {
                 planFolderDownload(work.folder, object : DownloadFolderSource {
                     override suspend fun list(folderId: String) = listingSlots.withPermit { source.list(folderId) }
                     override suspend fun remainingDailyDownload() = source.remainingDailyDownload()
-                }, rootName = listing.batch.folderName) { files, bytes ->
+                }, rootName = listing.batch.folderName, limits = fileNameLimits, relativePathBudget = relativeBudget) { files, bytes ->
                     updateListing(batchId) { it.copy(filesFound = files, bytesFound = bytes) }
                 }
             } catch (e: CancellationException) {
@@ -699,7 +717,6 @@ internal class DownloadQueueStore(
                 }
                 return@launch
             }
-            val batchStorage = storageFor(listing.batch)
             val lengths = batchStorage.existingLengths(planned.map { it.path })
             val cap = work.maxHeight ?: defaultMaxHeight()
             val plannedTasks = withContext(Dispatchers.IO) {
@@ -797,6 +814,7 @@ internal class DownloadQueueStore(
         val normalizedDir = normalizeTargetDirectory(targetDirectory)
         val targetDirKey = directoryKey(normalizedDir)
         val taskStorage = storageFor(normalizedDir)
+        val relativeBudget = relativePathBudget(taskStorage)
         scope.launch {
             restoreCompleted.await()
             enqueueLock.withLock {
@@ -806,6 +824,8 @@ internal class DownloadQueueStore(
                     "${file.name.substringBeforeLast('.', file.name)}_[$timeRangeLabel]$label.mp4",
                     fallbackExtension = "mp4",
                     forceExtension = "mp4",
+                    limits = fileNameLimits,
+                    maxChars = relativeBudget,
                 )
                 val taskId = availableTaskId(
                     "${file.id}_seg_${startMillis}_$endMillis${quality?.name?.let { "_$it" }.orEmpty()}",
@@ -849,8 +869,12 @@ internal class DownloadQueueStore(
     /** 按上限挑到转码档的任务改名：「名字 [720P].mp4」，在原来的文件夹里，与已有的文件与任务都不重名。 */
     suspend fun renamedForQuality(task: DownloadTask, label: String): String = enqueueLock.withLock {
         val folder = task.fileName.substringBeforeLast('/', "")
-        val wanted = (if (folder.isEmpty()) "" else "$folder/") + transcodeFileName(task.fileName.substringAfterLast('/'), label)
         val taskStorage = storageFor(task)
+        val relativeBudget = relativePathBudget(taskStorage)
+        val folderPrefixChars = if (folder.isEmpty()) 0 else folder.length + 1
+        val fileMaxChars = relativeBudget?.let { it - folderPrefixChars }
+        val wanted = (if (folder.isEmpty()) "" else "$folder/") +
+            transcodeFileName(task.fileName.substringAfterLast('/'), label, fileNameLimits, fileMaxChars)
         val targetDirKey = directoryKey(task.targetDirectory)
         val taken = _tasks.value.values
             .filter { it.taskId != task.taskId && directoryKey(it.targetDirectory) == targetDirKey }
@@ -906,10 +930,18 @@ internal fun logDownloadTask(taskId: String): String =
  * 存到本机的文件名。离线下载进来的文件常常名字里不带扩展名（「…[繁日雙語MP4][1080P]」），扩展名单在
  * file_extension 里；照名字原样存，系统就不知道拿什么打开。名字里已经是这个扩展名的不重复补。
  */
-internal fun localFileNameOf(file: FileStat): String {
+internal fun localFileNameOf(
+    file: FileStat,
+    limits: FileNameLimits = FileNameLimits.Default,
+    maxChars: Int? = null,
+): String {
     val extension = file.fileExtension.trim().removePrefix(".")
     val named = extension.isEmpty() || file.name.endsWith(".$extension", ignoreCase = true)
-    return FileNameSanitizer.sanitize(if (named) file.name else "${file.name}.$extension")
+    return FileNameSanitizer.sanitize(
+        if (named) file.name else "${file.name}.$extension",
+        limits = limits,
+        maxChars = maxChars,
+    )
 }
 
 /**
@@ -923,10 +955,17 @@ internal val DownloadTask.cacheMediaId: String? get() = mediaId
 internal val DownloadTask.cacheIdentity: String get() = PikoFileCachePool.identity(account, gcid, cacheSize, cacheMediaId)
 
 /** 转码档存下来的名字：「名字 [720P].mp4」。[name] 是不带文件夹的文件名。 */
-internal fun transcodeFileName(name: String, quality: String): String = FileNameSanitizer.sanitize(
+internal fun transcodeFileName(
+    name: String,
+    quality: String,
+    limits: FileNameLimits = FileNameLimits.Default,
+    maxChars: Int? = null,
+): String = FileNameSanitizer.sanitize(
     "${name.substringBeforeLast('.', name)} [$quality].mp4",
     fallbackExtension = "mp4",
     forceExtension = "mp4",
+    limits = limits,
+    maxChars = maxChars,
 )
 
 private fun uniqueDownloadName(name: String, taken: MutableSet<String>, extension: Boolean = true): String {

@@ -45,6 +45,21 @@ object PlatformFileClone {
 actual fun fileCacheName(key: String): String = MessageDigest.getInstance("SHA-256")
     .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
+/**
+ * 导出暂存文件名：普通情况下保留可读的目标名，名称过长或 Windows 完整路径会超过 MAX_PATH 时改用哈希短名。
+ */
+internal fun exportStagingName(target: File, token: String): String {
+    val raw = ".${target.name}.$token.piko-export"
+    val fitsBytes = raw.toByteArray(Charsets.UTF_8).size <= 240
+    val fitsWindowsPath = File.separatorChar != '\\' || run {
+        val parent = target.parentFile?.absolutePath.orEmpty().trimEnd('\\', '/')
+        val prefixChars = if (parent.isEmpty()) 0 else parent.length + 1
+        prefixChars + raw.length <= 259
+    }
+    return if (fitsBytes && fitsWindowsPath) raw
+        else ".${fileCacheName(target.name).take(24)}.$token.piko-export"
+}
+
 actual fun persistentFileStore(path: String, key: String, size: Long, scope: CoroutineScope, durable: Boolean): PersistentFileStore =
     if (path.endsWith(".pack")) PackFileStore(path, key, size, scope, durable = durable)
     else SparseFileStore(path, key, size, scope, durable = durable)
@@ -62,9 +77,7 @@ private suspend fun exportCachedFile(
     if (from.canonicalPath != to.canonicalPath) {
         to.parentFile?.mkdirs()
         val token = UUID.randomUUID().toString().replace("-", "").take(12)
-        val rawStagingName = ".${to.name}.$token.piko-export"
-        val stagingName = if (rawStagingName.toByteArray(Charsets.UTF_8).size <= 240) rawStagingName
-            else ".${fileCacheName(to.name).take(24)}.$token.piko-export"
+        val stagingName = exportStagingName(to, token)
         val staging = File(to.parentFile, stagingName)
         var moved = false
         try {

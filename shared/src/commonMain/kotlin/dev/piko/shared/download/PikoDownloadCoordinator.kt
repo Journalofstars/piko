@@ -5,6 +5,7 @@ package dev.piko.shared.download
 
 import androidx.compose.runtime.Stable
 import dev.piko.data.auth.PikoUserPreferences
+import dev.piko.data.repository.FileNameLimits
 import dev.piko.download.DownloadBatch
 import dev.piko.download.DownloadTask
 import dev.piko.shared.data.PikoCacheStore
@@ -89,6 +90,7 @@ class PikoDownloadCoordinator(
     /** 片段抽取经它开本机代理会话读源文件。缺省时退回任务里存下的直链。 */
     mediaRepository: PikoMediaRepository? = null,
     cacheStore: PikoCacheStore? = null,
+    fileNameLimits: FileNameLimits = FileNameLimits.Default,
 ) : DownloadService {
     override val fileCachePool: PikoFileCachePool =
         mediaRepository?.fileCachePool ?: PikoFileCachePool(scope) { storage.cacheTarget(it) }
@@ -100,6 +102,7 @@ class PikoDownloadCoordinator(
         scope = scope,
         fileCachePool = fileCachePool,
         cacheStore = cacheStore,
+        fileNameLimits = fileNameLimits,
     )
 
     internal val taskExecutor = DownloadTaskExecutor(

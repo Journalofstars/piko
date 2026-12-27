@@ -86,6 +86,7 @@ import dev.piko.shared.state.InstantSheetState
 import dev.piko.shared.state.TorrentMagnet
 import dev.piko.shared.state.launchOnAccountLeave
 import dev.piko.shared.download.PikoDownloadCoordinator
+import dev.piko.data.repository.FileNameLimits
 import dev.piko.shared.log.LogLevel
 import dev.piko.shared.log.PikoLog
 import dev.piko.shared.media.FileClipCache
@@ -949,6 +950,7 @@ private fun createServices(settings: DesktopSettingsStore, preferences: DesktopP
         segmentDownloader = DesktopPikoSegmentDownloader(),
         mediaRepository = mediaRepository,
         cacheStore = cacheStore,
+        fileNameLimits = if (WinRTSupport.isWindows) FileNameLimits.Windows else FileNameLimits.Default,
     )
     val initialCacheSnapshot = preferences.currentSnapshot
     val cacheManager = dev.piko.shared.media.cache.createJvmCacheManager(

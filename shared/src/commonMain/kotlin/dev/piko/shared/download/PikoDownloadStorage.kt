@@ -20,6 +20,10 @@ interface PikoDownloadStorage {
 
     /** 原画播放与下载共享的暂存文件；有效块记录与它放在一起。 */
     suspend fun cacheTarget(name: String): String = downloadTarget(".piko-cache/$name.data")
+    /**
+     * 当前默认下载目录的绝对路径，供 Windows 路径长度预算使用；无法用本地路径表示的平台返回 null。
+     */
+    fun directoryPath(): String? = null
     /** 完成后文件所在的位置，用于展示与播放。 */
     fun pathFor(fileName: String): String
 

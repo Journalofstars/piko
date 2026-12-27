@@ -1,5 +1,59 @@
 package dev.piko.data.repository
 
+/**
+ * 本机文件系统的名称预算。
+ *
+ * 默认值按跨平台最严格限制选取：Linux/Android 的单级名称上限是 255 个 UTF-8 字节，
+ * Windows NTFS 与 macOS APFS 的单级名称上限是 255 个 UTF-16 码元。Windows 桌面端可单独注入
+ * [Windows]：它只按码元计数，并额外按 MAX_PATH 约束整条绝对路径。
+ */
+data class FileNameLimits(
+    val maxFileChars: Int,
+    val maxFileUtf8Bytes: Int,
+    val maxFolderChars: Int,
+    val maxFolderUtf8Bytes: Int,
+    /** 完整绝对路径（不含结尾 NUL）的最大 UTF-16 码元数；null 表示不做整路径预算。 */
+    val maxPathChars: Int? = null,
+    /** 截断时为重名 `(n)`、片段 `.part` 等后续后缀预留的码元数。 */
+    val pathSuffixReserve: Int = 0,
+) {
+    /**
+     * 相对路径可用的码元数。基目录按绝对路径传入，不计末尾分隔符；返回值已扣除根目录分隔符
+     * 和后续后缀预留。调用方再减去父级相对路径与分隔符，得到单个名称可用的上限。
+     */
+    fun relativePathChars(baseDirectoryPath: String): Int? {
+        val pathChars = maxPathChars ?: return null
+        val base = baseDirectoryPath.trimEnd('\\', '/')
+        val prefixChars = if (base.isEmpty()) 0 else base.length + 1
+        return (pathChars - prefixChars - pathSuffixReserve).coerceAtLeast(1)
+    }
+
+    companion object {
+        val Default = FileNameLimits(
+            maxFileChars = MAX_FILE_CHARS,
+            maxFileUtf8Bytes = MAX_FILE_UTF8_BYTES,
+            maxFolderChars = MAX_FOLDER_CHARS,
+            maxFolderUtf8Bytes = MAX_FOLDER_UTF8_BYTES,
+        )
+
+        /**
+         * Windows 专用：NTFS 单级名称上限 255 个 UTF-16 码元，传统 MAX_PATH 为 260 个码元
+         * （含结尾 NUL，故字符串最长为 259）。单级上限取 240 个码元留出余量，同时按实际
+         * 下载目录和父级路径动态扣除整路径预算，并为 `.part`/重名后缀另留 11 个码元。
+         * 字节预算取 255 码元最多可能占用的
+         * 765 个 UTF-8 字节，只作防御，在码元预算内不会先触发。
+         */
+        val Windows = FileNameLimits(
+            maxFileChars = 240,
+            maxFileUtf8Bytes = 765,
+            maxFolderChars = 240,
+            maxFolderUtf8Bytes = 765,
+            maxPathChars = WINDOWS_MAX_PATH_CHARS,
+            pathSuffixReserve = WINDOWS_PATH_SUFFIX_RESERVE,
+        )
+    }
+}
+
 object FileNameSanitizer {
     private val ILLEGAL_CHARS = Regex("[\\\\/:*?\"<>|\\r\\n\\t\\u0000-\\u001F\\u007F]")
     private val MULTI_SPACE = Regex("\\s+")
@@ -7,7 +61,13 @@ object FileNameSanitizer {
 
     fun isVideoFileName(name: String): Boolean = substringExtension(name) in VIDEO_EXTENSIONS
 
-    fun sanitize(rawName: String, fallbackExtension: String = "", forceExtension: String? = null): String {
+    fun sanitize(
+        rawName: String,
+        fallbackExtension: String = "",
+        forceExtension: String? = null,
+        limits: FileNameLimits = FileNameLimits.Default,
+        maxChars: Int? = null,
+    ): String {
         val (rawBase, rawExt) = if (rawName.contains('.')) {
             val idx = rawName.lastIndexOf('.')
             val ext = rawName.substring(idx + 1).lowercase()
@@ -25,8 +85,9 @@ object FileNameSanitizer {
         var cleanBase = clean(rawBase)
         if (cleanBase.isBlank()) cleanBase = if (isVideoFileName("file$finalExt")) "unnamed_video" else "unnamed_file"
         val extBytes = finalExt.encodeToByteArray().size
-        val maxBaseChars = (MAX_FILE_CHARS - finalExt.length).coerceAtLeast(16)
-        val maxBaseBytes = (MAX_FILE_UTF8_BYTES - extBytes).coerceAtLeast(32)
+        val fileChars = minOf(limits.maxFileChars, maxChars ?: limits.maxFileChars)
+        val maxBaseChars = (fileChars - finalExt.length).coerceAtLeast(1)
+        val maxBaseBytes = (limits.maxFileUtf8Bytes - extBytes).coerceAtLeast(1)
         cleanBase = truncateMiddle(cleanBase, maxBaseChars, maxBaseBytes).trimEnd('.', ' ', '-')
         if (cleanBase.isBlank()) cleanBase = if (isVideoFileName("file$finalExt")) "unnamed_video" else "unnamed_file"
         return avoidDeviceName(cleanBase + finalExt)
@@ -36,9 +97,17 @@ object FileNameSanitizer {
      * 文件夹名。不按扩展名拆：sanitize 会把「Show.S01」的「.S01」当扩展名改成小写，
      * 同一部剧的几季文件夹落到本机就与网盘里的名字对不上了。
      */
-    fun sanitizeFolderName(rawName: String): String =
+    fun sanitizeFolderName(
+        rawName: String,
+        limits: FileNameLimits = FileNameLimits.Default,
+        maxChars: Int? = null,
+    ): String =
         avoidDeviceName(
-            truncateMiddle(clean(rawName), MAX_FOLDER_CHARS, MAX_FOLDER_UTF8_BYTES)
+            truncateMiddle(
+                clean(rawName),
+                minOf(limits.maxFolderChars, maxChars ?: limits.maxFolderChars).coerceAtLeast(4),
+                limits.maxFolderUtf8Bytes,
+            )
                 .trimEnd('.', ' ', '-')
                 .ifBlank { "unnamed_folder" },
         )
@@ -116,11 +185,6 @@ object FileNameSanitizer {
         else -> 3
     }
 
-    private const val MAX_FILE_CHARS = 120
-    private const val MAX_FILE_UTF8_BYTES = 180
-    private const val MAX_FOLDER_CHARS = 80
-    private const val MAX_FOLDER_UTF8_BYTES = 120
-
     /**
      * Windows 的保留设备名，不分大小写，带扩展名也算（NUL.tar.gz 等同 NUL），前面加下划线。
      * 判断第一个点之前、去掉末尾空格的部分：旧版 Windows 解析路径时会去掉它们，「CON .txt」也指向 CON。
@@ -159,3 +223,10 @@ object FileNameSanitizer {
 
     private fun substringExtension(name: String): String = name.substringAfterLast('.', "").lowercase()
 }
+
+private const val MAX_FILE_CHARS = 120
+private const val MAX_FILE_UTF8_BYTES = 180
+private const val MAX_FOLDER_CHARS = 80
+private const val MAX_FOLDER_UTF8_BYTES = 120
+private const val WINDOWS_MAX_PATH_CHARS = 259
+private const val WINDOWS_PATH_SUFFIX_RESERVE = 11

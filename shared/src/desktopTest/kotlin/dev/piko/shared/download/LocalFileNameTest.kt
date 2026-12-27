@@ -1,9 +1,13 @@
 package dev.piko.shared.download
 
+import dev.piko.data.repository.FileNameLimits
+import dev.piko.data.repository.FileNameSanitizer
 import io.github.nihildigit.pikpak.FileStat
+import io.github.nihildigit.pikpak.FileKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 class LocalFileNameTest {
 
@@ -44,5 +48,68 @@ class LocalFileNameTest {
         val folder = dev.piko.data.repository.FileNameSanitizer.sanitizeFolderName("$prefix Season 01")
         assertTrue(folder.encodeToByteArray().size <= 120, "folder UTF-8 bytes=${folder.encodeToByteArray().size}")
         assertTrue(folder.endsWith("Season 01"), folder)
+    }
+
+    @Test
+    fun `windows policy keeps long japanese folder and file within max path budget`() = runBlocking {
+        val folderName = "COSH-313 [4070590] 究極仕上げH×Hシズク！絶対コスプレ向きハイレベル美少女癒やらし美巨乳美ボディ！ヨガリ顔まで美形な痙攣イキドスケベ妊娠したがり！赤ちゃんのお部屋キュンキュン中出し懇願子宮ベトベト孕まSEX！！"
+        val fileName = "COSH-313P.mp4"
+        val folder = FileStat(id = "folder-1", name = folderName, kind = FileKind.FOLDER)
+        val entry = FileStat(id = "file-1", name = fileName, kind = FileKind.FILE, size = "10")
+        val source = object : DownloadFolderSource {
+            override suspend fun list(folderId: String): List<FileStat> = listOf(entry)
+            override suspend fun remainingDailyDownload(): Long? = null
+        }
+        val base = "Z:\\COS视频\\COSH #こすっち"
+        val budget = FileNameLimits.Windows.relativePathChars(base)!!
+        val rootName = FileNameSanitizer.sanitizeFolderName(
+            folderName,
+            FileNameLimits.Windows,
+            budget - 1 - MIN_CHILD_PATH_CHARS,
+        )
+        val planned = planFolderDownload(
+            folder = folder,
+            source = source,
+            rootName = rootName,
+            limits = FileNameLimits.Windows,
+            relativePathBudget = budget,
+        ) { _, _ -> }
+
+        assertEquals(folderName, rootName)
+        assertEquals("$folderName/$fileName", planned.single().path)
+        val fullPath = "$base\\${planned.single().path.replace('/', '\\')}"
+        assertTrue(fullPath.length <= 259, "full path chars=${fullPath.length}")
+    }
+
+    @Test
+    fun `windows policy truncates nested names to fit remaining path budget`() = runBlocking {
+        val folderName = "破".repeat(180)
+        val fileName = "长".repeat(180) + ".mp4"
+        val folder = FileStat(id = "folder-2", name = folderName, kind = FileKind.FOLDER)
+        val entry = FileStat(id = "file-2", name = fileName, kind = FileKind.FILE, size = "10")
+        val source = object : DownloadFolderSource {
+            override suspend fun list(folderId: String): List<FileStat> = listOf(entry)
+            override suspend fun remainingDailyDownload(): Long? = null
+        }
+        val base = "C:\\" + "a".repeat(148)
+        val budget = FileNameLimits.Windows.relativePathChars(base)!!
+        val rootName = FileNameSanitizer.sanitizeFolderName(
+            folderName,
+            FileNameLimits.Windows,
+            budget - 1 - MIN_CHILD_PATH_CHARS,
+        )
+        val planned = planFolderDownload(
+            folder = folder,
+            source = source,
+            rootName = rootName,
+            limits = FileNameLimits.Windows,
+            relativePathBudget = budget,
+        ) { _, _ -> }
+        val relative = planned.single().path
+        val fullPath = "$base\\${relative.replace('/', '\\')}"
+
+        assertTrue(relative.length <= budget, "relative chars=${relative.length}, budget=$budget")
+        assertTrue(fullPath.length <= 259 - 11, "full path chars=${fullPath.length}")
+        assertTrue(relative.substringAfterLast('/').endsWith(".mp4"))
     }
 }

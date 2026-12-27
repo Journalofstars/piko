@@ -59,4 +59,30 @@ class FileNameSanitizerTest {
             FileNameSanitizer.findDominantVideoIndex(listOf("Episode_01.mkv" to 500_000_000L, "Episode_02.mkv" to 480_000_000L)),
         )
     }
+
+    @Test
+    fun windowsLimitsFollowUtf16CodeUnitsAndPathBudget() {
+        val folder = "COSH-299 [4070057] 破裂寸前Iカップ・オン・ステージ！！爆乳大暴走ゼ〇ゼロニコ！元グラドル超弩級おっぱいビッチちゃん半狂乱子宮キュンキュン受精中毒！赤ちゃんのお部屋おち●ぽミルクまみれ孕まSEX！！"
+        assertEquals(108, folder.length)
+        assertTrue(folder.encodeToByteArray().size > 255)
+        assertEquals(folder, FileNameSanitizer.sanitizeFolderName(folder, FileNameLimits.Windows))
+        assertTrue('…' in FileNameSanitizer.sanitizeFolderName(folder))
+
+        val file = FileNameSanitizer.sanitize("$folder.mp4", "mp4", limits = FileNameLimits.Windows)
+        assertEquals("$folder.mp4", file)
+        assertTrue(file.length <= FileNameLimits.Windows.maxFileChars)
+
+        val longFolder = "破".repeat(250)
+        val truncated = FileNameSanitizer.sanitizeFolderName(longFolder, FileNameLimits.Windows)
+        assertTrue(truncated.length <= 240, "chars=${truncated.length}")
+        assertTrue('…' in truncated)
+
+        val limitedFile = FileNameSanitizer.sanitize("abcdefghij.mp4", limits = FileNameLimits.Windows, maxChars = 10)
+        assertEquals(10, limitedFile.length)
+        assertTrue(limitedFile.endsWith(".mp4"))
+
+        assertEquals(228, FileNameLimits.Windows.relativePathChars("Z:\\COS视频\\COSH #こすっち"))
+        assertEquals(228, FileNameLimits.Windows.relativePathChars("Z:\\COS视频\\COSH #こすっち\\"))
+        assertEquals(null, FileNameLimits.Default.relativePathChars("Z:\\COS视频\\COSH #こすっち"))
+    }
 }

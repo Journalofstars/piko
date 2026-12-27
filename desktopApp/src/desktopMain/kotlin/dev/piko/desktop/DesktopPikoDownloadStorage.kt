@@ -62,6 +62,8 @@ class DesktopPikoDownloadStorage(
     }
 
     // File.resolve 在 Windows 上也认 / 分隔的相对路径
+    override fun directoryPath(): String = directory.absolutePath
+
     override fun pathFor(fileName: String): String = directory.resolve(fileName).absolutePath
 
     override suspend fun downloadTarget(fileName: String): String = withContext(Dispatchers.IO) {
