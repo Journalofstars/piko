@@ -507,7 +507,7 @@ class TransfersState(
     /**
      * 「清除已完成」能清掉的记录：已完成的云端离线、上传、秒传与引用保存（含已结清回执）、离线提交回执、
      * 整包离线、服务端解压、归档任务与远端复制。本地下载不在内：它的记录就是找回下载文件的入口，
-     * 删记录只能连文件一起删，那是逐项的「删除本地文件」，不该混进一键清除。
+     * 保留记录方便继续打开已下载文件，不随一键清除移除。
      */
     val canClearCompleted: Boolean by derivedStateOf {
         allCompleted.any { it !is TransferItem.Local && it !is TransferItem.LocalBatch }
@@ -680,7 +680,7 @@ class TransfersState(
         }
     }
 
-    /** 删除一项，与各自操作里的删除相同：本地下载连文件一起删，云端任务只删记录。 */
+    /** 删除一项。单个本地任务按原逻辑连成品一起删；文件夹批次只取消未完成项并保留已下载文件。 */
     fun remove(item: TransferItem) {
         when (item) {
             is TransferItem.Local -> removeLocal(item.task.taskId)
@@ -840,10 +840,10 @@ class TransfersState(
     /** 继续暂停的任务，或重试失败的任务。 */
     fun resumeLocal(taskId: String) = coordinator.startDownload(taskId)
 
-    /** 取消并删除本地文件。已完成的任务删的是成品，未完成的删的是半截文件。 */
+    /** 移除本地下载任务并保留已完成文件；未完成的任务只取消并清理缓存与中间文件。 */
     fun removeLocal(taskId: String) = coordinator.cancelDownload(taskId)
 
-    /** 取消整个文件夹下载，已下载的文件一并删除；还在列出的停下。 */
+    /** 取消整个文件夹下载：停止等待中的文件，清理未完成任务的中间文件，保留已下载文件与原目录。 */
     fun removeBatch(batchId: String) = coordinator.cancelBatch(batchId)
 
     fun pauseBatch(batchId: String) = coordinator.pauseBatch(batchId)

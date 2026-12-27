@@ -229,7 +229,7 @@ class PikoDownloadCoordinator(
         taskExecutor.resumeBatch(batchId)
     }
 
-    /** 取消整批并删掉已下载的文件，连同留下的空文件夹。 */
+    /** 取消整批未完成的下载并清理中间文件；已下载完成的文件与原目录内容保留。 */
     override fun cancelBatch(batchId: String) {
         taskExecutor.cancelBatch(batchId)
     }
@@ -284,7 +284,7 @@ class PikoDownloadCoordinator(
         taskExecutor.pauseAll()
     }
 
-    /** 返回删文件的协程，整批取消时等它们删完再收拾空文件夹。 */
+    /** 返回清理缓存与中间文件的协程；已下载完成的文件保留在本机。 */
     override fun cancelDownload(taskId: String): Job? =
         taskExecutor.cancelDownloadInternal(taskId, log = true)
 }

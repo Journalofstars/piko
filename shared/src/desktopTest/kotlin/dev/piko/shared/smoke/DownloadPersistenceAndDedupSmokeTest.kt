@@ -401,7 +401,7 @@ class DownloadPersistenceAndDedupSmokeTest {
             assertTrue(userFile.exists())
             assertEquals("keep-user-file", userFile.readText())
 
-            // 已完成任务取消时仍正常删除已交付的 destinationPath
+            // 已完成任务取消只移除任务记录，保留已交付的 destinationPath
             coordinator.enqueueFiles(rootFiles.filter { it.id == completedNode.id })
             awaitUntil("small task completed") {
                 coordinator.tasks.value.values.singleOrNull()?.status == DownloadStatus.COMPLETED
@@ -411,7 +411,8 @@ class DownloadPersistenceAndDedupSmokeTest {
             assertContentEquals(smallBytes, delivered.readBytes())
             val completedTaskId = coordinator.tasks.value.keys.single()
             coordinator.cancelDownload(completedTaskId)?.join()
-            assertFalse(delivered.exists())
+            assertTrue(delivered.exists())
+            assertContentEquals(smallBytes, delivered.readBytes())
             awaitUntil("completed cache cleaned") {
                 coordinator.tasks.value.isEmpty() && (cacheDir.listFiles()?.isEmpty() ?: true)
             }

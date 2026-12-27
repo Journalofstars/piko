@@ -670,16 +670,13 @@ internal fun DeleteSelectedTasksDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val deletesFiles = items.any {
-        (it is TransferItem.Local && it.task.status == DownloadStatus.COMPLETED) ||
-            (it is TransferItem.LocalBatch && it.completedCount > 0)
-    }
+    val hasLocalDownloads = items.any { it is TransferItem.Local || it is TransferItem.LocalBatch }
     val cancelsUploads = items.any {
         (it is TransferItem.Upload && it.task.status != UploadStatus.COMPLETED) ||
             (it is TransferItem.UploadBatch && it.tasks.any { task -> task.status != UploadStatus.COMPLETED })
     }
     val notes = listOfNotNull(
-        tr("已下载的文件会从本机删除。", "Downloaded files will be deleted from this device.", "ダウンロード済みファイルをこの端末から削除します。", "다운로드한 파일이 기기에서 삭제됩니다.", "已下載的檔案會從本機刪除。").takeIf { deletesFiles },
+        tr("下载任务只会移除记录或取消未完成部分，已下载的文件和目录内容会保留。", "Download tasks only remove records or cancel unfinished parts; completed files and folder contents are kept.", "ダウンロードタスクは記録の削除または未完了部分のキャンセルのみを行い、完了済みのファイルとフォルダーの内容は保持されます。", "다운로드 작업은 기록을 제거하거나 미완료 부분만 취소하며, 완료된 파일과 폴더 내용은 유지됩니다.", "下載任務只會移除記錄或取消未完成部分，已下載的檔案與資料夾內容會保留。").takeIf { hasLocalDownloads },
         tr("未完成的上传任务将取消，云端未传完的临时文件将一并删除。", "Unfinished uploads will be cancelled and incomplete cloud files deleted.", "未完了のアップロードをキャンセルし、クラウド上の不完全なファイルも削除します。", "미완료 업로드를 취소하고 클라우드의 미완성 파일도 함께 삭제합니다.", "未完成的上傳任務將取消，雲端未傳完的暫存檔案將一併刪除。").takeIf { cancelsUploads },
         tr("仅移除云端任务记录，已保存至网盘的文件不受影响。", "Only cloud task records will be removed; files saved in drive are kept.", "クラウドタスクの記録のみを削除します。ドライブに保存済みのファイルは保持されます。", "클라우드 작업 기록만 삭제하며 드라이브에 저장된 파일은 유지됩니다.", "僅移除雲端任務記錄，已儲存至雲端硬碟的檔案不受影響。").takeIf { items.any { TransferKind.CLOUD.matches(it) } },
         tr("上传准备可能已创建文件夹或将部分文件加入队列。移除此记录不会删除已创建的文件夹或取消队列中的上传任务。", "Upload preparation may have created folders or queued files. Removing this record does not delete created folders or cancel queued uploads.", "アップロード準備によりフォルダーの作成やキューへの追加が行われた可能性があります。この記録を削除しても、作成済みフォルダーやキュー内のアップロードは取り消されません。", "업로드 준비 중 폴더가 생성되었거나 파일이 대기열에 추가되었을 수 있습니다. 이 기록을 삭제해도 생성된 폴더나 대기열의 업로드는 취소되지 않습니다.", "上傳準備可能已建立資料夾或將部分檔案加入佇列。移除此記錄不會刪除已建立的資料夾或取消佇列中的上傳任務。").takeIf {

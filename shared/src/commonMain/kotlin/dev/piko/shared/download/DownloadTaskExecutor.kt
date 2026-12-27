@@ -443,21 +443,13 @@ internal class DownloadTaskExecutor(
         store.dismissListing(batchId)
         val tasks = store.tasks.value.values.filter { it.batch?.id == batchId }
         val batch = tasks.firstOrNull()?.batch ?: return
-        val folder = batch.folderName
         PikoLog.i(
             DOWNLOAD_LOG_TAG,
             "Cancelling download batch: batch=$batchId, ${logFolder(batch.sourceFolderId)}, " +
-                "tasks=${tasks.size}, completed=${tasks.count { it.status == DownloadStatus.COMPLETED }}, deleteLocal=true",
+                "tasks=${tasks.size}, completed=${tasks.count { it.status == DownloadStatus.COMPLETED }}, keepCompleted=true",
         )
         pauseBatchInternal(batchId, log = false)
-        val removals = tasks.mapNotNull { cancelDownloadInternal(it.taskId, log = false) }
-        scope.launch(Dispatchers.IO) {
-            removals.joinAll()
-            if (batch.isFolder) {
-                runSuspendCatching { store.storageFor(batch).pruneEmptyFolders(folder) }
-                    .logFailure(DOWNLOAD_LOG_TAG, "Failed to prune empty folders after cancelling batch=$batchId (${logFolder(batch.sourceFolderId)})")
-            }
-        }
+        tasks.forEach { cancelDownloadInternal(it.taskId, log = false) }
     }
 
     fun pauseDownloadInternal(taskId: String, log: Boolean) {
@@ -551,11 +543,6 @@ internal class DownloadTaskExecutor(
                 .logFailure(DOWNLOAD_LOG_TAG, "Failed to release owner cache pins for cancelled task=${logDownloadTask(taskId)}, ${logFile(task.fileId, task.fileName)}")
             if (task.sparseCache || !task.isSegment) {
                 discardCache()
-            }
-            if (task.status == DownloadStatus.COMPLETED && task.destinationPath.isNotBlank()) {
-                runSuspendCatching {
-                    store.storageFor(task).delete(task.destinationPath)
-                }.logFailure(DOWNLOAD_LOG_TAG, "Failed to delete local target for cancelled task=${logDownloadTask(taskId)}, ${logFile(task.fileId, task.fileName)}")
             }
         }
     }

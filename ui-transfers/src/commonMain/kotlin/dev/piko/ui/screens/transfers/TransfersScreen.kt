@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
@@ -25,8 +26,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.SwapVerticalCircle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -90,18 +93,21 @@ import dev.piko.ui.components.showBrief
 import dev.piko.ui.components.showError
 import dev.piko.ui.ObserveMessages
 import dev.piko.ui.adaptive.isDesktopLayout
+import dev.piko.ui.adaptive.readableSidePadding
 import dev.piko.ui.components.DetailHost
 import dev.piko.ui.components.DetailPanelKey
 import dev.piko.ui.components.DetailPanelSpec
 import dev.piko.ui.components.DetailPanelState
 import dev.piko.ui.components.FileListSkeleton
 import dev.piko.ui.components.IslandPage
+import dev.piko.ui.components.ItemColumnMinWidth
 import dev.piko.ui.components.LocalPointerSource
 import dev.piko.ui.components.PanelAnchor
 import dev.piko.ui.components.PikoEmptyState
 import dev.piko.ui.components.PikoItemGrid
 import dev.piko.ui.components.PikoScaffold
 import dev.piko.ui.components.RefreshBox
+import dev.piko.ui.components.SheetAction
 import dev.piko.ui.components.fullLineItem
 import dev.piko.ui.components.itemPanelAnchorArea
 import dev.piko.ui.components.marqueeSelection
@@ -171,6 +177,9 @@ fun TransfersScreen(
     val expandedBatches = rememberSaveable(saver = listSaver({ it.toList() }, { it.toMutableStateList() })) {
         mutableStateListOf<String>()
     }
+    var taskListLayout by rememberSaveable { mutableStateOf(false) }
+    var expandedChildModeIndex by rememberSaveable { mutableIntStateOf(0) }
+    val expandedChildMode = ExpandedChildMode.entries[expandedChildModeIndex.coerceIn(0, ExpandedChildMode.entries.lastIndex)]
     fun toggleBatch(key: String) {
         if (!expandedBatches.remove(key)) expandedBatches.add(key)
     }
@@ -225,7 +234,7 @@ fun TransfersScreen(
     val completedExpansion = remember { mutableStateMapOf<TransferKind, Boolean>() }
     fun completedExpanded(kind: TransferKind, sections: TransferSections) = completedExpansion[kind]
         ?: (sections.needsAttention.isEmpty() && sections.inProgress.isEmpty())
-    val visibleOrder by remember(state, selectionActive, deletedExpanded, expandedBatches) {
+    val visibleOrder by remember(state, selectionActive, deletedExpanded, expandedBatches, expandedChildMode) {
         derivedStateOf {
             val activeKind = state.filter
             if (!selectionActive && expandedBatches.isEmpty()) {
@@ -248,7 +257,7 @@ fun TransfersScreen(
                 (sections.paused + sections.needsAttention + sections.inProgress +
                     (if (completedExpanded(activeKind, sections)) sections.completed else emptyList()) +
                     if (deletedExpanded) sections.outputDeleted else emptyList())
-                    .withBatchChildren(expandedBatches)
+                    .withBatchChildren(expandedBatches, expandedChildMode)
                     .map { it.key }
             }
         }
@@ -389,15 +398,32 @@ fun TransfersScreen(
     }
     val pauseCount = bulkSelected.count(state::isPausable)
     val resumeCount = bulkSelected.count(state::isResumable)
-    val headerActions = taskPageActions(
-        state = state,
-        selectedCount = bulkSelected.size,
-        allSelected = allVisibleSelected,
-        onToggleSelectAll = {
-            if (allVisibleSelected) state.clearSelection() else state.selectAll(visibleOrder)
-        },
-        onRequestClearCompleted = { confirmingClearCompleted = true },
-    )
+    val headerActions = buildList {
+        if (bulkSelected.isEmpty()) {
+            add(
+                SheetAction(
+                    icon = if (taskListLayout) Icons.Outlined.GridView else Icons.AutoMirrored.Outlined.ViewList,
+                    label = if (taskListLayout) {
+                        tr("流式布局", "Grid layout", "グリッド表示", "격자 레이아웃", "網格版面")
+                    } else {
+                        tr("列表布局", "List layout", "リスト表示", "목록 레이아웃", "清單版面")
+                    },
+                    onClick = { taskListLayout = !taskListLayout },
+                ),
+            )
+        }
+        addAll(
+            taskPageActions(
+                state = state,
+                selectedCount = bulkSelected.size,
+                allSelected = allVisibleSelected,
+                onToggleSelectAll = {
+                    if (allVisibleSelected) state.clearSelection() else state.selectAll(visibleOrder)
+                },
+                onRequestClearCompleted = { confirmingClearCompleted = true },
+            ),
+        )
+    }
 
     val inlineIslandFilter = with(density) { taskContentWidth.toDp() } >= 820.dp
     PikoScaffold(
@@ -409,12 +435,26 @@ fun TransfersScreen(
             belowHeader = {
                 if (!inlineIslandFilter) TaskIslandSubHeader(state)
                 TaskRateBar(state)
+                if (expandedBatches.isNotEmpty()) {
+                    ExpandedBatchModeBar(
+                        mode = expandedChildMode,
+                        onModeChange = { expandedChildModeIndex = it.ordinal },
+                    )
+                }
             },
         ),
     ) { padding ->
         val framed = LocalFramed.current
         Column(Modifier.fillMaxSize().padding(padding)) {
-            if (!framed) TaskRateBar(state)
+            if (!framed) {
+                TaskRateBar(state)
+                if (expandedBatches.isNotEmpty()) {
+                    ExpandedBatchModeBar(
+                        mode = expandedChildMode,
+                        onModeChange = { expandedChildModeIndex = it.ordinal },
+                    )
+                }
+            }
             Box(
                 Modifier
                     .weight(1f)
@@ -474,6 +514,8 @@ fun TransfersScreen(
                                         deletedExpanded = deletedExpanded,
                                         onToggleDeleted = { deletedExpanded = !deletedExpanded },
                                         expandedBatches = expandedBatches,
+                                        expandedChildMode = expandedChildMode,
+                                        listLayout = taskListLayout,
                                         renderItem = renderItem,
                                         gridState = gridStates.getValue(kind),
                                         modifier = Modifier.fillMaxSize(),
@@ -585,11 +627,20 @@ private fun TransfersList(
     deletedExpanded: Boolean,
     onToggleDeleted: () -> Unit,
     expandedBatches: List<String>,
+    expandedChildMode: ExpandedChildMode,
+    listLayout: Boolean,
     renderItem: @Composable (TransferItem, Modifier, Int, Int) -> Unit,
     gridState: LazyGridState,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier) {
+    val density = LocalDensity.current
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    val contentSidePadding = if (listLayout) {
+        sidePadding + readableSidePadding(with(density) { containerWidthPx.toDp() })
+    } else {
+        sidePadding
+    }
+    Box(modifier.onSizeChanged { containerWidthPx = it.width }) {
         if (sections.isEmpty) {
             PullableCentered {
                 PikoEmptyState(
@@ -600,17 +651,18 @@ private fun TransfersList(
             return@Box
         }
         val expanded = expandedBatches.toSet()
-        val selectable = remember(sections, completedExpanded, deletedExpanded, expanded) {
+        val selectable = remember(sections, completedExpanded, deletedExpanded, expanded, expandedChildMode) {
             (sections.paused + sections.needsAttention + sections.inProgress +
                 (if (completedExpanded) sections.completed else emptyList()) +
                 if (deletedExpanded) sections.outputDeleted else emptyList())
-                .withBatchChildren(expanded)
+                .withBatchChildren(expanded, expandedChildMode)
                 .mapTo(HashSet()) { it.key }
         }
         PikoItemGrid(
             state = gridState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = sidePadding, end = sidePadding, top = 8.dp, bottom = bottomPadding),
+            contentPadding = PaddingValues(start = contentSidePadding, end = contentSidePadding, top = 8.dp, bottom = bottomPadding),
+            columns = if (listLayout) GridCells.Fixed(1) else GridCells.Adaptive(ItemColumnMinWidth),
             gridModifier = Modifier.marqueeSelection(
                 gridState = gridState,
                 selectedIds = state.selectedKeys,
@@ -625,16 +677,18 @@ private fun TransfersList(
                 sections.needsAttention,
                 expanded,
                 renderItem,
+                expandedChildMode = expandedChildMode,
                 attention = true,
                 onClearCloud = state::clearFailedCloud,
             )
-            transferSection(tr("进行中", "In progress", "処理中", "진행 중", "進行中"), sections.inProgress, expanded, renderItem)
-            transferSection(tr("已暂停", "Paused", "一時停止中", "일시 중지됨", "已暫停"), sections.paused, expanded, renderItem)
+            transferSection(tr("进行中", "In progress", "処理中", "진행 중", "進行中"), sections.inProgress, expanded, renderItem, expandedChildMode = expandedChildMode)
+            transferSection(tr("已暂停", "Paused", "一時停止中", "일시 중지됨", "已暫停"), sections.paused, expanded, renderItem, expandedChildMode = expandedChildMode)
             transferSection(
                 tr("最近完成", "Recently completed", "最近の完了", "최근 완료", "最近完成"),
                 sections.completed,
                 expanded,
                 renderItem,
+                expandedChildMode = expandedChildMode,
                 sectionExpanded = completedExpanded,
                 onToggle = onToggleCompleted,
             )
@@ -653,13 +707,10 @@ private enum class TransfersPhase { LOADING, EMPTY, CONTENT }
 private val SectionHeaderHeight = 48.dp
 private val SidePadding = 8.dp
 
-private fun List<TransferItem>.withBatchChildren(expanded: Collection<String>): List<TransferItem> = flatMap { item ->
-    if (item.key in expanded) listOf(item) + item.children else listOf(item)
-}
-
 private fun LazyGridScope.transferItems(
     items: List<TransferItem>,
     expanded: Set<String>,
+    expandedChildMode: ExpandedChildMode,
     renderItem: @Composable (TransferItem, Modifier, Int, Int) -> Unit,
 ) {
     if (expanded.isEmpty() || items.none { it.key in expanded && it.children.isNotEmpty() }) {
@@ -674,15 +725,27 @@ private fun LazyGridScope.transferItems(
     }
     items.forEachIndexed { index, item ->
         if (item.key in expanded && item.children.isNotEmpty()) {
+            val visibleChildren = item.expandedChildren(expandedChildMode)
             fullLineItem(key = item.key, contentType = item::class) {
                 renderItem(item, Modifier.animateItem(), index, items.size)
             }
-            itemsIndexed(
-                items = item.children,
-                key = { _, child -> child.key },
-                contentType = { _, child -> child::class },
-            ) { childIndex, child ->
-                renderItem(child, Modifier.animateItem().padding(start = 16.dp), childIndex, item.children.size)
+            if (visibleChildren.isEmpty()) {
+                fullLineItem(key = "${item.key}:filtered_empty", contentType = "batch_empty") {
+                    Text(
+                        text = tr("没有未完成的文件", "No incomplete files", "未完了のファイルはありません", "미완료 파일이 없습니다", "沒有未完成的檔案"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 32.dp, top = 4.dp, bottom = 8.dp),
+                    )
+                }
+            } else {
+                itemsIndexed(
+                    items = visibleChildren,
+                    key = { _, child -> child.key },
+                    contentType = { _, child -> child::class },
+                ) { childIndex, child ->
+                    renderItem(child, Modifier.animateItem().padding(start = 16.dp), childIndex, visibleChildren.size)
+                }
             }
             fullLineItem(key = "${item.key}:end", contentType = "batch_spacer") { Spacer(Modifier.height(4.dp)) }
         } else {
@@ -698,6 +761,7 @@ private fun LazyGridScope.transferSection(
     items: List<TransferItem>,
     expanded: Set<String>,
     renderItem: @Composable (TransferItem, Modifier, Int, Int) -> Unit,
+    expandedChildMode: ExpandedChildMode = ExpandedChildMode.ALL,
     attention: Boolean = false,
     sectionExpanded: Boolean = true,
     onToggle: (() -> Unit)? = null,
@@ -759,7 +823,7 @@ private fun LazyGridScope.transferSection(
             }
         }
     }
-    if (sectionExpanded) transferItems(items, expanded, renderItem)
+    if (sectionExpanded) transferItems(items, expanded, expandedChildMode, renderItem)
 }
 
 private fun LazyGridScope.deletedOutputSection(
