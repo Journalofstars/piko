@@ -115,6 +115,7 @@ class PikoServices(
         ?: dev.piko.shared.media.cache.PikoCacheManager(
             backends = mapOf(
                 dev.piko.shared.media.cache.CacheCategory.PLAYBACK to downloadManager.fileCachePool.asCacheBackend(),
+                dev.piko.shared.media.cache.CacheCategory.DOWNLOAD_STAGING to downloadManager.fileCachePool.asTaskStagingCacheBackend(),
                 dev.piko.shared.media.cache.CacheCategory.STORYBOARD to storyboardCache.asCacheBackend(),
             ),
             scope = backgroundScope,

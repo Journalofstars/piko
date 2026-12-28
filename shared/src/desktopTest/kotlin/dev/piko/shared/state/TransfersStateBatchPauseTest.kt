@@ -65,6 +65,7 @@ class TransfersStateBatchPauseTest {
         val pauseAllCalls = AtomicInteger(0)
         val pauseDownloadCalls = AtomicInteger(0)
         val pauseBatchCalls = AtomicInteger(0)
+        val cancelDownloadCalls = AtomicInteger(0)
 
         override fun bindDefaultFolderSource(source: DownloadFolderSource) = Unit
         override suspend fun flushPersistence() = Unit
@@ -83,6 +84,7 @@ class TransfersStateBatchPauseTest {
         override fun retryListing(batchId: String) = Unit
         override fun confirmListing(batchId: String) = Unit
         override fun dismissListing(batchId: String) = Unit
+        override fun retryFailedBatch(batchId: String) = Unit
 
         override fun pauseBatch(batchId: String) {
             pauseBatchCalls.incrementAndGet()
@@ -131,7 +133,11 @@ class TransfersStateBatchPauseTest {
             }
         }
 
-        override fun cancelDownload(taskId: String): Job? = null
+        override fun cancelDownload(taskId: String): Job? {
+            cancelDownloadCalls.incrementAndGet()
+            _tasks.update { it - taskId }
+            return null
+        }
     }
 
     private object StubUploadSources : PikoUploadSources {
@@ -242,6 +248,79 @@ class TransfersStateBatchPauseTest {
             assertTrue(state.canResumeAll)
         } finally {
             uploadRelease.complete(Unit)
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `removing selected child tasks only removes those children`() = smoke { scope ->
+        val cacheDir = Files.createTempDirectory("piko-transfers-child-remove").toFile()
+        val server = FakePikPakServer()
+        val http = server.httpClient()
+        val account = "batch@piko.dev"
+        val client = PikPakClient(
+            account = account,
+            password = "pw",
+            sessionStore = InMemorySessionStore(),
+            httpClient = http,
+            rateLimiter = RateLimiter(capacity = 1000, refillPerSecond = 1000.0),
+        )
+        val provider = server.provider(client)
+        val prefs = MemoryPreferences()
+        val driveRepo = PikoDriveRepository(provider, prefs)
+        val instantRepo = InstantMagnetRepository(provider)
+        val batch = DownloadBatch("child-batch", "Folder")
+        val initialDownloads = buildMap {
+            repeat(3) { i ->
+                val id = "child-$i"
+                put(
+                    id,
+                    DownloadTask(
+                        taskId = id,
+                        fileId = "cf-$i",
+                        fileName = "Folder/file-$i.bin",
+                        gcid = "CG$i",
+                        totalBytes = 100L,
+                        status = DownloadStatus.PAUSED,
+                        account = account,
+                        batch = batch,
+                    ),
+                )
+            }
+        }
+        val downloads = RecordingDownloadService(scope, cacheDir, initialDownloads)
+        val uploads = PikoUploadCoordinator(provider, prefs, StubUploadSources, driveRepo, scope)
+        val state = TransfersState(
+            coordinator = downloads,
+            taskRepo = TaskRepository(provider, driveRepo, instantRepo),
+            packTracker = OfflinePackTracker(instantRepo, driveRepo, prefs),
+            scope = scope,
+            driveRepo = driveRepo,
+            uploads = uploads,
+            instantSaves = InstantSaveRecords(provider, null, scope),
+            account = account,
+            extracts = ArchiveExtractSession(provider, driveRepo, ArchivePasswordVault(provider, MemorySessionStore(), prefs), scope),
+            vault = FolderVaultSession(driveRepo, scope),
+            listsServerWork = false,
+        )
+        try {
+            awaitUntil("batch visible") {
+                state.itemsForKeys(setOf("batch:${batch.id}")).singleOrNull()?.children?.size == 3
+            }
+            state.selectOnly("batch:${batch.id}")
+            val selected = setOf("local:child-0", "local:child-1")
+            selected.forEach(state::toggleSelected)
+            assertEquals(selected, state.selectedItems.map { it.key }.toSet())
+            assertEquals(selected, state.selectedKeys)
+
+            state.removeKeys(selected + "batch:${batch.id}")
+
+            awaitUntil("只移除选中的两个子任务") {
+                downloads.tasks.value.keys == setOf("child-2") &&
+                    state.itemsForKeys(setOf("batch:${batch.id}")).singleOrNull()?.children?.map { it.key } == listOf("local:child-2")
+            }
+            assertEquals(2, downloads.cancelDownloadCalls.get())
+        } finally {
             cacheDir.deleteRecursively()
         }
     }

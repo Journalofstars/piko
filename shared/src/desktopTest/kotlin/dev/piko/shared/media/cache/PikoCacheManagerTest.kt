@@ -146,6 +146,63 @@ class PikoCacheManagerTest {
     }
 
     @Test
+    fun unfinishedDownloadTaskStagingIsReportedReadOnlyAndUntouchedByClearAndPolicy() = withTempDir { root, scope ->
+        val imagesDir = File(root, "images").apply { mkdirs() }
+        val poolDir = File(root, "pool").apply { mkdirs() }
+        val sbDir = File(root, "storyboards").apply { mkdirs() }
+        val clipsDir = File(root, "clips").apply { mkdirs() }
+        val treeDir = File(root, "trees").apply { mkdirs() }
+        val cloud = FakePikPakCloud(ByteArray(blockSize * 2) { (it % 251).toByte() })
+        val client = cloud.provider.currentClient.value!!
+        val pool = PikoFileCachePool(scope) { poolDir.resolve("$it.data").path }
+
+        // 模拟暂停任务：保留租约归属，但写入后释放句柄，暂存留在磁盘等待续传。
+        val taskLease = pool.acquire(
+            client = client,
+            fileId = "f-task",
+            gcid = "GCID_TASK",
+            size = (blockSize * 2).toLong(),
+            name = "paused.mkv",
+            retained = true,
+            owner = "paused-task-1",
+        )
+        taskLease.entry.store.write("k", 0L, ByteArray(blockSize) { 7 })
+        taskLease.release()
+
+        val manager = createJvmCacheManager(
+            scope = scope,
+            imageCacheDir = imagesDir,
+            fileCachePool = pool,
+            storyboardCache = FileStoryboardCache(sbDir.absolutePath),
+            clipCache = FileClipCache(clipsDir),
+            treeIndexDir = treeDir,
+        )
+
+        val initial = manager.refresh()
+        val staging = initial.statsOf(CacheCategory.DOWNLOAD_STAGING)
+        assertEquals(1, staging.fileCount)
+        assertTrue(staging.bytes >= blockSize.toLong(), "Expected task staging bytes, got ${staging.bytes}")
+        assertFalse(staging.clearable)
+        assertTrue(CacheCategory.DOWNLOAD_STAGING.readOnly)
+        assertEquals(0L, initial.statsOf(CacheCategory.PLAYBACK).bytes, "Task staging must not be counted as playback cache")
+        assertTrue(initial.totalBytes >= staging.bytes)
+        assertEquals(initial.totalBytes - staging.bytes - initial.statsOf(CacheCategory.TREE_INDEX).bytes, initial.clearableBytes)
+
+        // 手动清理与自动策略都不得清掉未完成任务的暂存。
+        assertEquals(0L, manager.clearCategory(CacheCategory.DOWNLOAD_STAGING))
+        manager.clearAll()
+        manager.applyPolicy(maxTotalBytes = 1L, maxAgeDays = 1)
+        assertEquals(staging.bytes, pool.scanTaskStagingCache().bytes)
+        assertEquals(blockSize.toLong(), pool.progress(client.account, "GCID_TASK", (blockSize * 2).toLong()))
+
+        // 任务真正取消（释放 owner）后统计归零且文件被清理。
+        pool.discardByOwner("paused-task-1")
+        val cleared = pool.scanTaskStagingCache()
+        assertEquals(0L, cleared.bytes)
+        assertEquals(0, cleared.fileCount)
+    }
+
+    @Test
     fun unifiedCacheManagerScansAll5CategoriesProtectsTreeIndexAndEnforcesLruAndTtl() = withTempDir { root, scope ->
         var fakeClock = 10_000_000_000L
         val imagesDir = File(root, "images").apply { mkdirs() }

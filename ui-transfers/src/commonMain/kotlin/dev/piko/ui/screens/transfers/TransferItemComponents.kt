@@ -109,6 +109,7 @@ internal fun buildTransferBatchIntents(
         onToggleExpand = { ctx.onToggleBatch(item.key) },
         onPause = { ctx.state.pauseBatch(id) },
         onResume = { ctx.state.resumeBatch(id) },
+        onRetryFailed = { ctx.state.retryFailedBatch(id) },
         onRetryListing = { ctx.state.retryListing(id) },
         onConfirm = { ctx.state.confirmListing(id) },
         onOpenFolder = { ctx.onOpenBatchFolder(item.batch) { ctx.localFiles.openExternally(it, isMedia = false) } },
@@ -341,6 +342,15 @@ internal fun buildTransferQuickAction(
             } else {
                 SheetAction(Icons.Outlined.FolderOpen, tr("打开所在文件夹", "Open containing folder", "保存先フォルダーを開く", "파일 위치 열기", "開啟所在資料夾"), { ctx.localFiles.openContainingFolder(item.task.destinationPath) })
             }
+            else -> pauseOrResumeActionOf(item, ctx)
+        }
+        is TransferItem.LocalBatch -> when {
+            item.listing != null -> null
+            item.failedCount > 0 -> SheetAction(
+                Icons.Outlined.Refresh,
+                tr("重试失败的文件", "Retry failed files", "失敗したファイルを再試行", "실패한 파일 다시 시도", "重試失敗的檔案"),
+                { ctx.state.retryFailedBatch(item.batch.id) },
+            )
             else -> pauseOrResumeActionOf(item, ctx)
         }
         is TransferItem.Cloud -> when {

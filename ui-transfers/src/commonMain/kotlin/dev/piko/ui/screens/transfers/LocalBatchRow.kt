@@ -88,6 +88,7 @@ internal class LocalBatchIntents(
     val onToggleExpand: () -> Unit,
     val onPause: () -> Unit,
     val onResume: () -> Unit,
+    val onRetryFailed: () -> Unit,
     val onRetryListing: () -> Unit,
     val onConfirm: () -> Unit,
     val onOpenFolder: () -> Unit,
@@ -126,8 +127,10 @@ internal fun localBatchActions(item: TransferItem.LocalBatch, expanded: Boolean,
     when (status) {
         DownloadStatus.DOWNLOADING, DownloadStatus.PENDING -> add(SheetAction(Icons.Outlined.Pause, tr("全部暂停", "Pause all", "すべて一時停止", "모두 일시 중지", "全部暫停"), intents.onPause))
         DownloadStatus.PAUSED -> add(SheetAction(Icons.Outlined.PlayArrow, tr("全部继续", "Resume all", "すべて再開", "모두 계속", "全部繼續"), intents.onResume))
-        DownloadStatus.FAILED -> add(SheetAction(Icons.Outlined.Refresh, tr("重试失败的文件", "Retry failed files", "失敗したファイルを再試行", "실패한 파일 다시 시도", "重試失敗的檔案"), intents.onResume))
-        DownloadStatus.COMPLETED -> Unit
+        DownloadStatus.FAILED, DownloadStatus.COMPLETED -> Unit
+    }
+    if (item.failedCount > 0) {
+        add(SheetAction(Icons.Outlined.Refresh, tr("重试失败的文件", "Retry failed files", "失敗したファイルを再試行", "실패한 파일 다시 시도", "重試失敗的檔案"), intents.onRetryFailed))
     }
     // 有一个文件落了盘，文件夹就在了。一组本身就是文件夹，「所在文件夹」说不清是它还是它的上级，后者写成在上级里显示
     if (item.completedCount > 0) {

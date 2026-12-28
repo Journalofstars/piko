@@ -594,7 +594,8 @@ class TransfersState(
     }
 
     fun toggleSelected(key: String) {
-        selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+        val next = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+        selectedKeys = next.dropBatchParentsWithSelectedChildren()
         anchorKey = key
         checkboxMode = selectedKeys.isNotEmpty()
     }
@@ -604,7 +605,7 @@ class TransfersState(
      * 已在选中集里，翻转会把它取消。
      */
     fun enterSelection(key: String) {
-        selectedKeys = selectedKeys + key
+        selectedKeys = (selectedKeys + key).dropBatchParentsWithSelectedChildren()
         anchorKey = key
         checkboxMode = true
     }
@@ -615,7 +616,7 @@ class TransfersState(
         val from = order.indexOf(anchor)
         val to = order.indexOf(key)
         if (to < 0) return
-        selectedKeys = order.subList(minOf(from, to), maxOf(from, to) + 1).toSet()
+        selectedKeys = order.subList(minOf(from, to), maxOf(from, to) + 1).toSet().dropBatchParentsWithSelectedChildren()
         checkboxMode = true
     }
 
@@ -624,15 +625,30 @@ class TransfersState(
      * [base] 是按着主修饰键或 Shift 开始框选时原来选中的，否则为空。框住的不止一项才进多选态，一项时与点选一样。
      */
     fun selectBoxed(base: Set<String>, boxed: Collection<String>) {
-        val next = base + boxed
+        val next = (base + boxed).dropBatchParentsWithSelectedChildren()
         if (next.isEmpty()) return clearSelection()
         if (selectedKeys != next) selectedKeys = next
         checkboxMode = next.size > 1
     }
 
     fun selectAll(order: List<String>) {
-        selectedKeys = order.toSet()
+        selectedKeys = order.toSet().dropBatchParentsWithSelectedChildren()
         checkboxMode = selectedKeys.isNotEmpty()
+    }
+
+    /**
+     * 文件夹批次的父行与子文件不能同时留在选中集合里：同一批的子文件被选中时，
+     * 删除只应取消这些子任务，不能顺带把父批次整批取消。
+     */
+    private fun Set<String>.dropBatchParentsWithSelectedChildren(): Set<String> {
+        val selectedBatchIds = mapNotNullTo(HashSet()) { key ->
+            if (!key.startsWith(LOCAL_KEY_PREFIX)) return@mapNotNullTo null
+            val taskId = key.removePrefix(LOCAL_KEY_PREFIX)
+            localTasks.firstOrNull { it.taskId == taskId }?.batch?.id
+        }
+        if (selectedBatchIds.isEmpty()) return this
+        val batchParents = selectedBatchIds.mapTo(HashSet()) { "$BATCH_KEY_PREFIX$it" }
+        return filterNotTo(HashSet()) { it in batchParents }
     }
 
     fun clearSelection() {
@@ -710,10 +726,11 @@ class TransfersState(
         .filter { it.key in keys }
 
     fun removeKeys(keys: Set<String>) {
-        val items = itemsForKeys(keys)
+        val keysToRemove = keys.dropBatchParentsWithSelectedChildren()
+        val items = itemsForKeys(keysToRemove)
         cloud.delete(items.filterIsInstance<TransferItem.Cloud>().map { it.task.id })
         items.filterNot { it is TransferItem.Cloud }.forEach(::remove)
-        val removedKeys = keys + items.flatMap { it.children.map(TransferItem::key) }
+        val removedKeys = keysToRemove + items.flatMap { it.children.map(TransferItem::key) }
         selectedKeys = selectedKeys - removedKeys
         if (selectedKeys.isEmpty()) clearSelection()
         else if (anchorKey in removedKeys) anchorKey = null
@@ -849,6 +866,9 @@ class TransfersState(
     fun pauseBatch(batchId: String) = coordinator.pauseBatch(batchId)
 
     fun resumeBatch(batchId: String) = coordinator.resumeBatch(batchId)
+
+    /** 只重新下载这一批里失败的文件，不影响暂停或仍在下载的文件。 */
+    fun retryFailedBatch(batchId: String) = coordinator.retryFailedBatch(batchId)
 
     fun retryListing(batchId: String) = coordinator.retryListing(batchId)
 
@@ -1068,6 +1088,8 @@ class TransfersState(
 
     companion object {
         private const val TAG = "Transfers"
+        private const val LOCAL_KEY_PREFIX = "local:"
+        private const val BATCH_KEY_PREFIX = "batch:"
 
         /** 一次最多补查多少个产出，已完成列表只列最近一周，通常远不到这个数。 */
         const val THUMBNAIL_BATCH = 40

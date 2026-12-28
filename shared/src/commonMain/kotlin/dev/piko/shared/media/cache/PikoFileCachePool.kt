@@ -815,6 +815,46 @@ class PikoFileCachePool internal constructor(
     }
 
     /**
+     * 扫描被未完成下载任务（下载中、暂停与失败待重试）保留的续传暂存。
+     * 只做容量统计，不清理也不参与 TTL/LRU 淘汰：这些数据由任务完成或取消负责释放。
+     */
+    suspend fun scanTaskStagingCache(): CacheCategoryStats = withContext(Dispatchers.IO) {
+        val candidates = runCatching { ownedCacheFiles(target("probe")) }.getOrDefault(emptyList())
+        val (pathToKey, liveHeldByPath) = lock.withLock {
+            val byPath = HashMap<String, String>(paths.value.size)
+            for ((key, path) in paths.value) byPath[path] = key
+            val live = HashMap<String, Long>(entries.size)
+            for (entry in entries.values) {
+                if (entry.store.path in byPath) live[entry.store.path] = entry.store.heldBytes.value
+            }
+            byPath to live
+        }
+        var totalBytes = 0L
+        var fileCount = 0
+        for (path in candidates) {
+            val key = pathToKey[path] ?: continue
+            // .pack 为非稀疏顺序文件，estimateEntryDiskBytes 直接按实际文件长度计入，无需重读索引；
+            // .data/.blocks 稀疏文件则需已持有的有效块字节数估算实际占用。
+            val held = if (path.endsWith(".pack")) {
+                0L
+            } else {
+                liveHeldByPath[path] ?: run {
+                    val size = key.split('\u0000').getOrNull(2)?.toLongOrNull() ?: return@run 0L
+                    runCatching { persistedFileBytes(path, key, size) }.getOrDefault(0L)
+                }
+            }
+            totalBytes += estimateEntryDiskBytes(path, held)
+            fileCount++
+        }
+        CacheCategoryStats(
+            category = CacheCategory.DOWNLOAD_STAGING,
+            bytes = totalBytes,
+            fileCount = fileCount,
+            clearable = false,
+        )
+    }
+
+    /**
      * 安全清理所有未在使用中且不属于在途下载的持久化播放缓存，返回释放的字节数。
      * 正在下载的租约与当前播放中的流绝不删除。
      */
@@ -1130,6 +1170,14 @@ class PikoFileCachePool internal constructor(
             qualityLabel: String,
             account: String,
         ) = this@PikoFileCachePool.backfillPlaybackMetadata(cachePath, fileId, fileName, qualityLabel, account)
+    }
+
+    /** 构造接入 [PikoCacheManager] 的 [CacheCategory.DOWNLOAD_STAGING] 只读后端。 */
+    fun asTaskStagingCacheBackend(): CacheCategoryBackend = object : CacheCategoryBackend {
+        override val category: CacheCategory = CacheCategory.DOWNLOAD_STAGING
+        override val clearable: Boolean = false
+        override suspend fun scan(): CacheCategoryStats = scanTaskStagingCache()
+        override suspend fun clear(): Long = 0L
     }
 
     private suspend fun release(entry: Entry) {

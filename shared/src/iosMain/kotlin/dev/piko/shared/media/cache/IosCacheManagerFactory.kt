@@ -23,6 +23,7 @@ import platform.Foundation.timeIntervalSince1970
  * iOS 平台 [PikoCacheManager] 装配工厂：
  * - `IMAGES`: 基于 `NSFileManager` 实现体积统计、清理与 `NSFileModificationDate` TTL+LRU 淘汰；
  * - `PLAYBACK`: [PikoFileCachePool] 持久化播放分块缓存；
+ * - `DOWNLOAD_STAGING`: [PikoFileCachePool] 未完成下载任务保留的续传暂存（只读统计，不参与清理与淘汰）；
  * - `STORYBOARD`: [StoryboardCache] 预览雪碧图缓存；
  * - `CLIPS`: 直接托管给 [IosClipCache.asCacheBackend]（与内部 `lock` / `storedBytes` 严格同步）；
  * - `TREE_INDEX`: 只读体积统计，严禁直接删除打开中的 WAL。
@@ -37,7 +38,7 @@ fun createIosCacheManager(
     initialPolicy: CachePolicy = CachePolicy(),
     clearImageCache: (suspend () -> Boolean)? = null,
 ): PikoCacheManager {
-    val backends = LinkedHashMap<CacheCategory, CacheCategoryBackend>(5)
+    val backends = LinkedHashMap<CacheCategory, CacheCategoryBackend>(6)
     backends[CacheCategory.IMAGES] = IosDirectoryCacheBackend(
         category = CacheCategory.IMAGES,
         directoryPath = imageCacheDir,
@@ -45,6 +46,7 @@ fun createIosCacheManager(
         customClear = clearImageCache,
     )
     backends[CacheCategory.PLAYBACK] = fileCachePool.asCacheBackend()
+    backends[CacheCategory.DOWNLOAD_STAGING] = fileCachePool.asTaskStagingCacheBackend()
     backends[CacheCategory.STORYBOARD] = storyboardCache.asCacheBackend()
     if (clipCache != null) {
         backends[CacheCategory.CLIPS] = clipCache.asCacheBackend()

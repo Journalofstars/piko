@@ -48,6 +48,7 @@ interface DownloadService {
     fun retryListing(batchId: String)
     fun confirmListing(batchId: String)
     fun dismissListing(batchId: String)
+    fun retryFailedBatch(batchId: String)
 
     fun pauseBatch(batchId: String)
     fun resumeBatch(batchId: String)
@@ -227,6 +228,11 @@ class PikoDownloadCoordinator(
     /** 整批继续：暂停与失败的重新排队。 */
     override fun resumeBatch(batchId: String) {
         taskExecutor.resumeBatch(batchId)
+    }
+
+    /** 只重试这一批里失败的文件，不影响暂停或正在下载的文件。 */
+    override fun retryFailedBatch(batchId: String) {
+        taskExecutor.retryFailedBatch(batchId)
     }
 
     /** 取消整批未完成的下载并清理中间文件；已下载完成的文件与原目录内容保留。 */

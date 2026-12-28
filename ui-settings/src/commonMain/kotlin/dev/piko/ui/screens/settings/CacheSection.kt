@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Image
@@ -114,8 +115,8 @@ private const val MIN_DISPLAYED_PLAYBACK_CACHE_BYTES: Long = 1L * 1024L * 1024L
 
 /**
  * Telegram 风格「存储与缓存」管理分区：
- * - 多段比例进度条直观呈现 5 类本地缓存占比与总占用；
- * - 逐类展示精确体积与文件数，支持按类清理（播放缓存带二次确认）与一键全清；
+ * - 多段比例进度条直观呈现各类本地缓存占比与总占用；
+ * - 逐类展示精确体积与文件数（含未完成下载任务的只读暂存统计），支持按类清理（播放缓存带二次确认）与一键全清；
  * - 配置设备本地容量上限与自动过期清理天数，联动 [PikoCacheManager.applyPolicy]。
  */
 @Composable
@@ -220,6 +221,7 @@ internal fun CacheSectionContent(
             mapOf(
                 CacheCategory.PLAYBACK to Color(0xFF000000),
                 CacheCategory.IMAGES to Color(0xFF3A3A3A),
+                CacheCategory.DOWNLOAD_STAGING to Color(0xFF4F4F4F),
                 CacheCategory.STORYBOARD to Color(0xFF6B6B6B),
                 CacheCategory.CLIPS to Color(0xFF9A9A9A),
                 CacheCategory.TREE_INDEX to Color(0xFFC8C8C8),
@@ -228,6 +230,7 @@ internal fun CacheSectionContent(
             mapOf(
                 CacheCategory.PLAYBACK to colors.primary,
                 CacheCategory.IMAGES to colors.tertiary,
+                CacheCategory.DOWNLOAD_STAGING to colors.tertiary.copy(alpha = 0.6f),
                 CacheCategory.STORYBOARD to colors.secondary,
                 CacheCategory.CLIPS to colors.primary.copy(alpha = 0.55f),
                 CacheCategory.TREE_INDEX to colors.outlineVariant,
@@ -728,11 +731,11 @@ internal fun CacheSectionContent(
             text = {
                 Text(
                     tr(
-                        "将清理缩略图、播放缓存、进度条预览图与信息流缓存（约 ${summary.clearableBytes.toReadableSize()}）。本地目录树索引、正在进行的下载任务与当前播放流不会受影响。",
-                        "Clears thumbnails, playback cache, seekbar previews, and clip feed cache (${summary.clearableBytes.toReadableSize()}). The local tree index, active downloads, and current playback are preserved.",
-                        "サムネイル、再生キャッシュ、シークバープレビュー、フィードキャッシュ（約 ${summary.clearableBytes.toReadableSize()}）を消去します。ローカルインデックス、進行中のダウンロード、再生中のストリームは保持されます。",
-                        "미리 보기, 재생 캐시, 탐색 미리보기, 피드 캐시(약 ${summary.clearableBytes.toReadableSize()})를 지웁니다. 로컬 인덱스, 진행 중인 다운로드 및 현재 재생은 유지됩니다.",
-                        "將清理縮圖、播放快取、進度條預覽圖與資訊流快取（約 ${summary.clearableBytes.toReadableSize()}）。本機目錄樹索引、進行中的下載任務與目前播放串流不受影響。",
+                        "将清理缩略图、播放缓存、进度条预览图与信息流缓存（约 ${summary.clearableBytes.toReadableSize()}）。本地目录树索引、下载任务暂存与当前播放流不会受影响。",
+                        "Clears thumbnails, playback cache, seekbar previews, and clip feed cache (${summary.clearableBytes.toReadableSize()}). The local tree index, download task staging, and current playback are preserved.",
+                        "サムネイル、再生キャッシュ、シークバープレビュー、フィードキャッシュ（約 ${summary.clearableBytes.toReadableSize()}）を消去します。ローカルインデックス、ダウンロードタスクの一時保存、再生中のストリームは保持されます。",
+                        "미리 보기, 재생 캐시, 탐색 미리보기, 피드 캐시(약 ${summary.clearableBytes.toReadableSize()})를 지웁니다. 로컬 인덱스, 다운로드 작업 임시 저장 및 현재 재생은 유지됩니다.",
+                        "將清理縮圖、播放快取、進度條預覽圖與資訊流快取（約 ${summary.clearableBytes.toReadableSize()}）。本機目錄樹索引、下載任務暫存與目前播放串流不受影響。",
                     ),
                 )
             },
@@ -765,11 +768,11 @@ internal fun CacheSectionContent(
             text = {
                 Text(
                     tr(
-                        "将释放约 ${playbackBytes.toReadableSize()} 的已缓存视频片段。正在进行的下载任务与当前播放流不受影响。",
-                        "Frees about ${playbackBytes.toReadableSize()} of cached playback chunks. Active downloads and current playback are not affected.",
-                        "約 ${playbackBytes.toReadableSize()} の再生キャッシュを解放します。進行中のダウンロードと再生中のストリームには影響しません。",
-                        "약 ${playbackBytes.toReadableSize()}의 재생 캐시를 확보합니다. 진행 중인 다운로드와 현재 재생에는 영향을 주지 않습니다.",
-                        "將釋放約 ${playbackBytes.toReadableSize()} 的已快取影片片段。進行中的下載任務與目前播放串流不受影響。",
+                        "将释放约 ${playbackBytes.toReadableSize()} 的已缓存视频片段。下载任务暂存与当前播放流不受影响。",
+                        "Frees about ${playbackBytes.toReadableSize()} of cached playback chunks. Download task staging and current playback are not affected.",
+                        "約 ${playbackBytes.toReadableSize()} の再生キャッシュを解放します。ダウンロードタスクの一時保存と再生中のストリームには影響しません。",
+                        "약 ${playbackBytes.toReadableSize()}의 재생 캐시를 확보합니다. 다운로드 작업 임시 저장과 현재 재생에는 영향을 주지 않습니다.",
+                        "將釋放約 ${playbackBytes.toReadableSize()} 的已快取影片片段。下載任務暫存與目前播放串流不受影響。",
                     ),
                 )
             },
@@ -1033,6 +1036,7 @@ private fun CategoryBadgeLeading(
 internal fun cacheCategoryLabel(category: CacheCategory): String = when (category) {
     CacheCategory.IMAGES -> tr("图片缩略图", "Thumbnails & images", "サムネイルと画像", "미리 보기 이미지", "圖片縮圖")
     CacheCategory.PLAYBACK -> tr("视频播放缓存", "Playback cache", "動画再生キャッシュ", "동영상 재생 캐시", "影片播放快取")
+    CacheCategory.DOWNLOAD_STAGING -> tr("下载任务暂存", "Download task staging", "ダウンロードタスクの一時保存", "다운로드 작업 임시 저장", "下載任務暫存")
     CacheCategory.STORYBOARD -> tr("进度条预览图", "Seekbar previews", "シークバープレビュー", "탐색 미리보기", "進度條預覽圖")
     CacheCategory.CLIPS -> tr("信息流缓存", "Clips feed cache", "フィードキャッシュ", "피드 캐시", "資訊流快取")
     CacheCategory.TREE_INDEX -> tr("本地目录树索引", "Local tree index", "ローカルツリーインデックス", "로컬 디렉터리 인덱스", "本機目錄樹索引")
@@ -1057,6 +1061,32 @@ internal fun formatCacheCategorySupporting(
         "${stats.bytes.toReadableSize()}, 로컬 인덱스 (정리 대상 제외)",
         "${stats.bytes.toReadableSize()}，本機索引，不隨快取清理",
     )
+    CacheCategory.DOWNLOAD_STAGING -> {
+        val desc = tr(
+            "未完成下载任务的续传暂存，不随缓存清理",
+            "Resume staging for unfinished downloads (preserved on clear)",
+            "未完了ダウンロードの再開用一時データ（クリア対象外）",
+            "미완료 다운로드의 이어받기 임시 데이터 (정리 대상 제외)",
+            "未完成下載任務的續傳暫存，不隨快取清理",
+        )
+        if (stats.fileCount > 0) {
+            tr(
+                "${stats.bytes.toReadableSize()}，${stats.fileCount} 个文件，$desc",
+                "${stats.bytes.toReadableSize()}, ${enCount(stats.fileCount, "file", "files")}, $desc",
+                "${stats.bytes.toReadableSize()}、${stats.fileCount} 件、$desc",
+                "${stats.bytes.toReadableSize()}, 파일 ${stats.fileCount}개, $desc",
+                "${stats.bytes.toReadableSize()}，${stats.fileCount} 個檔案，$desc",
+            )
+        } else {
+            tr(
+                "${stats.bytes.toReadableSize()}，$desc",
+                "${stats.bytes.toReadableSize()}, $desc",
+                "${stats.bytes.toReadableSize()}、$desc",
+                "${stats.bytes.toReadableSize()}, $desc",
+                "${stats.bytes.toReadableSize()}，$desc",
+            )
+        }
+    }
     CacheCategory.STORYBOARD -> {
         val desc = tr(
             "480P 视频进度条悬停与速览缩略图",
@@ -1128,6 +1158,7 @@ internal fun formatCacheSpaceLine(summary: CacheSummary): String {
 private fun cacheCategoryIcon(category: CacheCategory): ImageVector = when (category) {
     CacheCategory.IMAGES -> Icons.Outlined.Image
     CacheCategory.PLAYBACK -> Icons.Outlined.PlayCircle
+    CacheCategory.DOWNLOAD_STAGING -> Icons.Outlined.Download
     CacheCategory.STORYBOARD -> Icons.Outlined.ViewCarousel
     CacheCategory.CLIPS -> Icons.Outlined.SwipeVertical
     CacheCategory.TREE_INDEX -> Icons.Outlined.AccountTree

@@ -26,20 +26,26 @@ enum class CacheCategory {
     IMAGES,
     /** 视频播放持久化分块缓存（位于 [PikoFileCachePool]，严格避开在途下载租约）。 */
     PLAYBACK,
+    /** 未完成下载任务（下载中、暂停与失败待重试）保留的续传暂存，只读统计，不参与清理与淘汰。 */
+    DOWNLOAD_STAGING,
     /** 低清 MPEG-TS 全片进度条雪碧图与「速览」缓存。 */
     STORYBOARD,
     /** 信息流 30s/180s 片段切片缓存（[dev.piko.shared.media.FileClipCache]）。 */
     CLIPS,
     /** 本地 SQLite 全盘目录树索引库（只读统计，禁止盲删打开中的 WAL）。 */
     TREE_INDEX,
+    ;
+
+    /** 只读统计分类：不参与手动清理与 TTL/LRU 自动淘汰，由各自生命周期管理。 */
+    val readOnly: Boolean get() = this == TREE_INDEX || this == DOWNLOAD_STAGING
 }
 
 data class CacheCategoryStats(
     val category: CacheCategory,
     val bytes: Long = 0L,
     val fileCount: Int = 0,
-    /** 是否允许在缓存管理中一键清理；目录树索引库为只读统计，不直接删除打开的 WAL。 */
-    val clearable: Boolean = category != CacheCategory.TREE_INDEX,
+    /** 是否允许在缓存管理中一键清理；只读统计分类（目录树索引库、下载任务暂存）不参与清理。 */
+    val clearable: Boolean = !category.readOnly,
 )
 
 data class CachePolicy(
@@ -79,7 +85,7 @@ data class CacheSummary(
  */
 interface CacheCategoryBackend {
     val category: CacheCategory
-    val clearable: Boolean get() = category != CacheCategory.TREE_INDEX
+    val clearable: Boolean get() = !category.readOnly
 
     suspend fun scan(): CacheCategoryStats
 
@@ -110,7 +116,7 @@ interface CacheCategoryBackend {
 
 /**
  * Telegram 级统一缓存管理引擎：
- * - 汇总 5 类磁盘缓存的精确体积与文件数，驱动 `StateFlow<CacheSummary>`；
+ * - 逐类汇总磁盘缓存的精确体积与文件数，驱动 `StateFlow<CacheSummary>`；
  * - 支持按分类清理与一键全清，严格保护在途下载租约、活跃播放流与打开中的 SQLite WAL；
  * - 支持总量上限 + TTL 天数策略与启动/周期性 LRU+TTL 自动清理。
  */
@@ -132,7 +138,7 @@ class PikoCacheManager(
             categories = CacheCategory.entries.associateWith { cat ->
                 CacheCategoryStats(
                     category = cat,
-                    clearable = backends[cat]?.clearable ?: (cat != CacheCategory.TREE_INDEX),
+                    clearable = backends[cat]?.clearable ?: !cat.readOnly,
                 )
             },
             policy = _policy.value,
@@ -153,7 +159,7 @@ class PikoCacheManager(
 
     suspend fun clearCategory(category: CacheCategory): Long = withContext(Dispatchers.IO) {
         val backend = backends[category] ?: return@withContext 0L
-        if (!backend.clearable || category == CacheCategory.TREE_INDEX) return@withContext 0L
+        if (!backend.clearable || category.readOnly) return@withContext 0L
         opLock.withLock {
             _summary.update { it.copy(isClearing = true) }
             try {
@@ -362,7 +368,7 @@ class PikoCacheManager(
         for (category in CacheCategory.entries) {
             val backend = backends[category]
             val stats = if (backend == null) {
-                CacheCategoryStats(category = category, clearable = category != CacheCategory.TREE_INDEX)
+                CacheCategoryStats(category = category, clearable = !category.readOnly)
             } else {
                 runCatching { backend.scan() }
                     .onFailure { err ->
@@ -376,7 +382,7 @@ class PikoCacheManager(
             result[category] = stats.copy(
                 bytes = stats.bytes.coerceAtLeast(0L),
                 fileCount = stats.fileCount.coerceAtLeast(0),
-                clearable = if (category == CacheCategory.TREE_INDEX) false else stats.clearable,
+                clearable = !category.readOnly && stats.clearable,
             )
         }
         return result

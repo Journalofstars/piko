@@ -11,6 +11,7 @@ import java.io.File
  * JVM 平台（Desktop / Android）统一构建 [PikoCacheManager] 的装配工厂：
  * - `IMAGES`: Coil 图片磁盘缓存目录（支持清理与 LRU+TTL 裁剪）；
  * - `PLAYBACK`: [PikoFileCachePool] 持久化播放分块缓存（严格保护在途下载租约与播放中流）；
+ * - `DOWNLOAD_STAGING`: [PikoFileCachePool] 未完成下载任务保留的续传暂存（只读统计，不参与清理与淘汰）；
  * - `STORYBOARD`: [StoryboardCache] 预览雪碧图缓存；
  * - `CLIPS`: [FileClipCache] 信息流切片缓存；
  * - `TREE_INDEX`: SQLite 目录树索引库只读体积统计（严禁直接删除打开中的 WAL）。
@@ -25,7 +26,7 @@ fun createJvmCacheManager(
     initialPolicy: CachePolicy = CachePolicy(),
     onClearImages: (suspend () -> Unit)? = null,
 ): PikoCacheManager {
-    val backends = LinkedHashMap<CacheCategory, CacheCategoryBackend>(5)
+    val backends = LinkedHashMap<CacheCategory, CacheCategoryBackend>(6)
     backends[CacheCategory.IMAGES] = DirectoryCacheBackend(
         category = CacheCategory.IMAGES,
         directory = imageCacheDir,
@@ -33,6 +34,7 @@ fun createJvmCacheManager(
         onClearHook = onClearImages,
     )
     backends[CacheCategory.PLAYBACK] = fileCachePool.asCacheBackend()
+    backends[CacheCategory.DOWNLOAD_STAGING] = fileCachePool.asTaskStagingCacheBackend()
     backends[CacheCategory.STORYBOARD] = storyboardCache.asCacheBackend()
     if (clipCache != null) {
         backends[CacheCategory.CLIPS] = clipCache.asCacheBackend()

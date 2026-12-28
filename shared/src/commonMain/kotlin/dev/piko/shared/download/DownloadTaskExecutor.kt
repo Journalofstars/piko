@@ -439,6 +439,35 @@ internal class DownloadTaskExecutor(
         pumpQueue()
     }
 
+    fun retryFailedBatch(batchId: String) {
+        val ids = store.batchTaskIds(batchId)
+        val batch = ids.firstNotNullOfOrNull { store.tasks.value[it]?.batch }
+        var retriedCount = 0
+        withPikoLock(attemptLock) {
+            store.updateTasks { tasks ->
+                retriedCount = 0
+                tasks + ids.mapNotNull { id ->
+                    tasks[id]?.takeIf { it.status == DownloadStatus.FAILED && store.belongsToCurrent(it) }
+                        ?.let {
+                            retriedCount++
+                            activeAttempts[id] = ++nextAttemptId
+                            id to it.copy(
+                                status = DownloadStatus.PENDING,
+                                errorMessage = null,
+                                speedBytesPerSec = 0L,
+                                converting = false,
+                                progressFraction = null,
+                            )
+                        }
+                }
+            }
+        }
+        if (retriedCount > 0) {
+            PikoLog.i(DOWNLOAD_LOG_TAG, "Retried failed files in download batch: batch=$batchId, ${logFolder(batch?.sourceFolderId)}, retried=$retriedCount")
+        }
+        pumpQueue()
+    }
+
     fun cancelBatch(batchId: String) {
         store.dismissListing(batchId)
         val tasks = store.tasks.value.values.filter { it.batch?.id == batchId }
